@@ -16,6 +16,18 @@ final class VideoEncoder {
     private let lock = NSLock()
     var onPacket: ((VideoPacket) -> Void)?
 
+    private var bitRate = 2_500_000
+
+    func setRate(_ rate: Int) {
+        lock.withLock {
+            guard bitRate != rate else { return }
+            bitRate = rate
+            if let session {
+                VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: rate as CFNumber)
+            }
+        }
+    }
+
     func requestKeyframe() { lock.withLock { forceKeyframe = true } }
 
     /// Sends the latest picture again as a keyframe. Needed after dropping video, because a screen that
@@ -82,7 +94,7 @@ final class VideoEncoder {
             kVTCompressionPropertyKey_RealTime: kCFBooleanTrue as Any,
             kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Main_AutoLevel,
             kVTCompressionPropertyKey_AllowFrameReordering: kCFBooleanFalse as Any,
-            kVTCompressionPropertyKey_AverageBitRate: 2_500_000,
+            kVTCompressionPropertyKey_AverageBitRate: bitRate,
             kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: 2,
             kVTCompressionPropertyKey_ExpectedFrameRate: 30,
         ]

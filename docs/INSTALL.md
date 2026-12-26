@@ -66,8 +66,9 @@ If iOS says the developer isn't trusted, allow it in Settings > General > VPN & 
 ### With Xcode instead
 
 1. Open `iOS/PhoneCall.xcodeproj`.
-2. Select the **PhoneCall** target > Signing & Capabilities, pick your **Team**, and change the
-   bundle identifier if Xcode reports it's taken.
+2. Pick your **Team** in Signing & Capabilities for both **PhoneCall** and **CallWidget**.
+   Set the project build setting `PHONE_BUNDLE_ID` to a unique identifier for your team.
+   The extension adds `.CallWidget` to this value.
 3. Choose your iPhone as the run destination and press **Run**.
 
 ## Updating

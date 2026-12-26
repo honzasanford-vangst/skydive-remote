@@ -1,19 +1,16 @@
 /// Decides each step of opening Skydive fresh, with voice on, when a call starts. Pure: the
 /// caller reports the situation every so often and carries out the one action returned. Stop calling
-/// after `.finished`, `.finishedUnconfirmed` or `.gaveUp`.
+/// after `.finished` or `.gaveUp`.
 public struct SkydiveStart: Sendable {
     public struct Situation: Equatable, Sendable {
         public var hasPermission: Bool
-        public var chatGPTRunning: Bool
         public var skydivePid: Int32?
         public var skydiveInFront: Bool
-        /// True only if Skydive is known to be using a microphone, so voice is on. It normally records
-        /// through a macOS service that the helper's own screen capture also uses, so false means unknown.
-        public var skydiveListening: Bool
+        /// nil while the Session menu is unavailable or Start Voice is disabled.
+        public var skydiveListening: Bool?
 
-        public init(hasPermission: Bool, chatGPTRunning: Bool, skydivePid: Int32?, skydiveInFront: Bool, skydiveListening: Bool) {
+        public init(hasPermission: Bool, skydivePid: Int32?, skydiveInFront: Bool, skydiveListening: Bool?) {
             self.hasPermission = hasPermission
-            self.chatGPTRunning = chatGPTRunning
             self.skydivePid = skydivePid
             self.skydiveInFront = skydiveInFront
             self.skydiveListening = skydiveListening
@@ -24,33 +21,27 @@ public struct SkydiveStart: Sendable {
         case wait
         /// Ask it to quit normally; never force it.
         case quitSkydive
-        case openChatGPT
-        /// ⌃Space. Only returned while Skydive is closed: when it's open, this would minimise it.
-        case pressOpenShortcut
+        case openSkydive
         case bringSkydiveForward
-        /// ⌘D. Returned at most once, and only while Skydive is in front.
+        /// Start Voice. Returned at most once, and only while Skydive is in front.
         case pressVoice
         case finished(note: String?)
-        /// ⌘D was pressed, but whether voice is on can't be told. This is the normal result: worth
-        /// logging, not a warning.
-        case finishedUnconfirmed
         case gaveUp(String)
     }
 
+    public static let unavailable = "Skydive’s Session menu didn’t offer Start Voice."
+    public static let unconfirmed = "Skydive didn’t confirm voice started. Check Session → Start Voice."
     public static let noPermission =
         "Skydive wasn't started: allow Phone Call Helper under Accessibility in the Mac's Privacy & Security settings."
     public static let stayedOpen = "Skydive didn't quit, so the call uses the one that was already open."
-    public static let chatGPTDidNotOpen = "Skydive wasn't started: ChatGPT didn't open on the Mac."
-    public static let didNotOpen = "Skydive didn't open. Check that its shortcut in ChatGPT's settings is Control-Space."
+    public static let didNotOpen = "Skydive didn't open. Check ~/.codex/skydive/Skydive.app."
     public static let notInFront = "Skydive is open but not in front, so voice wasn't turned on."
 
     private enum Phase {
         case begin
         case quitting(pid: Int32, until: Double)
-        case waitingForChatGPT(until: Double)
-        /// Gives macOS and ChatGPT a moment before the shortcut. `cold`: ChatGPT was just opened.
-        case settling(until: Double, cold: Bool)
-        case opening(until: Double, retryAt: Double?)
+        case reopen(at: Double)
+        case opening(until: Double)
         case voice(since: Double, broughtForward: Bool)
         case checkingVoice(since: Double)
     }
@@ -64,46 +55,36 @@ public struct SkydiveStart: Sendable {
         switch phase {
         case .begin:
             guard s.hasPermission else { return .gaveUp(Self.noPermission) }
-            guard let pid = s.skydivePid else { return prepareToOpen(s, now) }
+            guard let pid = s.skydivePid else { return prepareToOpen(now) }
             phase = .quitting(pid: pid, until: now + 5)
             return .quitSkydive
 
         case .quitting(let pid, let until):
-            guard let current = s.skydivePid else { return prepareToOpen(s, now) }
+            guard let current = s.skydivePid else { return prepareToOpen(now) }
             if current == pid {
                 guard now >= until else { return .wait }
                 note = Self.stayedOpen
             }
             return startVoice(s, now)
 
-        case .waitingForChatGPT(let until):
-            if s.skydivePid != nil { return startVoice(s, now) }
-            if s.chatGPTRunning {
-                phase = .settling(until: now + 4, cold: true)
-                return .wait
-            }
-            return now >= until ? .gaveUp(Self.chatGPTDidNotOpen) : .wait
+        case .reopen(let at):
+            // Reopen even when the process started but its panel is behind ChatGPT.
+            guard now >= at else { return .wait }
+            phase = .opening(until: now + 10)
+            return .openSkydive
 
-        case .settling(let until, let cold):
+        case .opening(let until):
             if s.skydivePid != nil { return startVoice(s, now) }
-            guard now >= until else { return .wait }
-            phase = .opening(until: now + 10, retryAt: cold ? now + 5 : nil)
-            return .pressOpenShortcut
-
-        case .opening(let until, let retryAt):
-            if s.skydivePid != nil { return startVoice(s, now) }
-            if now >= until { return .gaveUp(Self.didNotOpen) }
-            if let retryAt, now >= retryAt {
-                phase = .opening(until: until, retryAt: nil)
-                return .pressOpenShortcut
-            }
-            return .wait
+            return now >= until ? .gaveUp(Self.didNotOpen) : .wait
 
         case .voice(let since, let broughtForward):
-            if s.skydiveListening { return .finished(note: note) }
-            // Voice may come on by itself; pressing ⌘D too early would turn it off again.
+            if s.skydiveListening == true { return .finished(note: note) }
+            // Give automatic voice startup time to finish.
             guard now >= since + 2.5 else { return .wait }
             if s.skydiveInFront {
+                guard s.skydiveListening == false else {
+                    return now >= since + 10 ? .gaveUp(Self.unavailable) : .wait
+                }
                 phase = .checkingVoice(since: now)
                 return .pressVoice
             }
@@ -114,23 +95,18 @@ public struct SkydiveStart: Sendable {
             return now >= since + 8 ? .gaveUp(Self.notInFront) : .wait
 
         case .checkingVoice(let since):
-            if s.skydiveListening { return .finished(note: note) }
-            guard now >= since + 1 else { return .wait }
-            return note.map { .finished(note: $0) } ?? .finishedUnconfirmed
+            if s.skydiveListening == true { return .finished(note: note) }
+            return now >= since + 8 ? .gaveUp(Self.unconfirmed) : .wait
         }
     }
 
-    private mutating func prepareToOpen(_ s: Situation, _ now: Double) -> Action {
-        if s.chatGPTRunning {
-            phase = .settling(until: now + 1, cold: false)
-            return .wait
-        }
-        phase = .waitingForChatGPT(until: now + 20)
-        return .openChatGPT
+    private mutating func prepareToOpen(_ now: Double) -> Action {
+        phase = .reopen(at: now + 2)
+        return .openSkydive
     }
 
     private mutating func startVoice(_ s: Situation, _ now: Double) -> Action {
         phase = .voice(since: now, broughtForward: false)
-        return s.skydiveListening ? .finished(note: note) : .wait
+        return s.skydiveListening == true ? .finished(note: note) : .wait
     }
 }

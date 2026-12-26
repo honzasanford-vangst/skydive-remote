@@ -1,3 +1,5 @@
+import SystemConfiguration
+import CoreImage
 import AppKit
 import CallCore
 import HostPolicy
@@ -34,6 +36,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.title = "☎︎"
         let menu = NSMenu()
         menu.addItem(stateItem)
+        menu.addItem(withTitle: "Check Mac Setup…", action: #selector(setupAssistant), keyEquivalent: "")
+        menu.addItem(withTitle: "Show Pairing QR Code…", action: #selector(showQR), keyEquivalent: "")
+        refreshSharing()
+        menu.addItem(sharing)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Hang Up", action: #selector(hangUp), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Copy Pairing Code", action: #selector(copyCode), keyEquivalent: ""))
@@ -97,10 +103,125 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusItem.button?.title = "☎︎"
             stateItem.title = "Waiting for your phone (port \(port))"
         case .connected(let peer):
+            if showingQR { NSApp.abortModal() }
             // The visible "phone connected" indicator: a call is never hidden.
             statusItem.button?.title = "☎︎ PHONE CONNECTED"
             stateItem.title = "Connected: \(peer)"
         }
+    }
+
+    private var showingQR = false
+    private let sharing = NSMenuItem(title: "Share on Next Call", action: nil, keyEquivalent: "")
+
+    private func refreshSharing() {
+        let menu = NSMenu()
+        let selected = UserDefaults.standard.integer(forKey: ScreenCapture.displayKey)
+        func add(_ name: String, _ id: Int) {
+            let item = menu.addItem(withTitle: name, action: #selector(selectDisplay), keyEquivalent: "")
+            item.tag = id
+            item.state = selected == id ? .on : .off
+        }
+        add("Main display", 0)
+        for (index, screen) in NSScreen.screens.enumerated() {
+            if let id = screen.deviceDescription[.init("NSScreenNumber")] as? NSNumber {
+                add("\(index + 1) · \(screen.localizedName)", id.intValue)
+            }
+        }
+        menu.addItem(.separator())
+        let item = menu.addItem(withTitle: "Skydive only", action: #selector(toggleAppOnly), keyEquivalent: "")
+        item.state = UserDefaults.standard.bool(forKey: ScreenCapture.appOnlyKey) ? .on : .off
+        sharing.submenu = menu
+    }
+
+    @objc private func selectDisplay(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(sender.tag, forKey: ScreenCapture.displayKey)
+    }
+
+    @objc private func toggleAppOnly(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(sender.state != .on, forKey: ScreenCapture.appOnlyKey)
+    }
+
+    @objc private func setupAssistant() {
+        NSApp.activate(ignoringOtherApps: true)
+        var testResult = ""
+        while true {
+            let alert = NSAlert()
+            alert.messageText = "Mac setup"
+            let screen = CGPreflightScreenCaptureAccess()
+            let access = AXIsProcessTrusted()
+            let mic = AudioDevices.find(named: PhoneMicOutput.deviceName) != nil
+            let app = Bundle(url: SkydiveKeys.appURL)?.bundleIdentifier == SkydiveKeys.skydiveBundleID
+            alert.informativeText = [
+                stateItem.title, relayStatusItem.title,
+                screen ? "✓ Screen recording allowed" : "Allow Screen & System Audio Recording, then reopen the helper.",
+                access ? "✓ Accessibility allowed" : "Allow Accessibility for automatic voice control.",
+                mic ? "✓ Phone Mic installed" : "Run make install-mac to install Phone Mic.",
+                app ? "✓ Skydive installed" : "Open Skydive in ChatGPT to install it.",
+                server?.diagnostics().prefix(3).joined(separator: "\n") ?? "", testResult
+            ].joined(separator: "\n\n")
+            alert.addButton(withTitle: "Done")
+            alert.addButton(withTitle: "Test Setup")
+            alert.addButton(withTitle: "Privacy Settings…")
+            alert.addButton(withTitle: "Pair iPhone…")
+            switch alert.runModal() {
+            case .alertSecondButtonReturn:
+                guard let server, mic else { testResult = "Install Phone Mic and start the helper to test audio."; continue }
+                let progress = NSAlert()
+                progress.messageText = "Testing Phone Mic…"
+                progress.addButton(withTitle: "Close")
+                let window = progress.window
+                server.playTestTone { result in
+                    DispatchQueue.main.async {
+                        guard NSApp.modalWindow === window else { return }
+                        testResult = result
+                        NSApp.stopModal()
+                    }
+                }
+                progress.runModal()
+            case .alertThirdButtonReturn:
+                let pane = screen ? "Accessibility" : "ScreenCapture"
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")!)
+            case .alertFirstButtonReturn: return
+            case NSApplication.ModalResponse(rawValue: 1003): showQR(); return
+            default: return
+            }
+        }
+    }
+
+    @objc private func showQR() {
+        let alert = NSAlert()
+        NSApp.activate(ignoringOtherApps: true)
+        guard server?.active == false else {
+            alert.messageText = "End the call before showing the pairing code."
+            alert.runModal()
+            return
+        }
+        guard let pairing, let host = SCDynamicStoreCopyLocalHostName(nil) as String?,
+              let invite = PairingInvitation(host: host + ".local", port: Self.port(), code: pairing.code),
+              let data = try? invite.data,
+              let output = CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": data])?.outputImage
+        else {
+            alert.messageText = "QR unavailable. Use Copy Pairing Code and enter the address manually."
+            alert.runModal()
+            return
+        }
+        let scaled = output.transformed(by: .init(scaleX: 5, y: 5))
+        let view = NSImageView(frame: scaled.extent.insetBy(dx: -20, dy: -20))
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.white.cgColor
+        let image = NSImage(size: scaled.extent.size)
+        image.addRepresentation(NSCIImageRep(ciImage: scaled))
+        view.image = image
+        alert.accessoryView = view
+        alert.messageText = "Scan with Call Mac"
+        alert.informativeText = "Keep this code private. Anyone with it can pair. This window closes in 60 seconds."
+        alert.window.sharingType = .none
+        let timer = Timer(timeInterval: 60, repeats: false) { _ in NSApp.abortModal() }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        showingQR = true
+        alert.runModal()
+        showingQR = false
+        timer.invalidate()
     }
 
     @objc private func hangUp() { server?.hangUpFromUI() }
@@ -200,6 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Refreshes the diagnostic lines each time the menu opens.
     func menuWillOpen(_ menu: NSMenu) {
+        refreshSharing()
         diagnosticItems.forEach { menu.removeItem($0) }
         let lines = server?.diagnostics() ?? []
         let start = menu.index(of: diagnosticsAnchor) + 1
@@ -267,6 +389,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         relay?.stop()
         server?.stopAndWait()
     }
+}
+
+// Read-only diagnostic for checking menu availability without starting a call.
+if CommandLine.arguments.contains("--check-voice-menu") {
+    let active = SkydiveKeys.runningSkydive.flatMap { SkydiveKeys.voiceActive($0) }
+    let status = active.map { $0 ? "Stop Voice" : "Start Voice" } ?? "unavailable"
+    AppDelegate.logger.notice("Skydive menu diagnostic: \(status, privacy: .public)")
+    exit(active == nil ? 1 : 0)
 }
 
 let app = NSApplication.shared

@@ -9,9 +9,15 @@ so it's built to be private by default. This page explains how;
 - **Pairing:**
   - The Mac helper creates a random 256-bit pairing key on first launch and keeps it in your
     login Keychain (`phone-desktop-assistant` / `pairing-key`).
-  - You copy it to the iPhone once. **☎︎ > Copy Pairing Code** puts it on the clipboard and clears it
+  - The QR code includes the pairing secret, local host name and port. Keep it out of photos
+    and screen shares. It disappears after 60 seconds but the key remains valid until revoked.
+    Bonjour advertises the service on the local network without a pairing secret.
+  - You can copy it to the iPhone manually. **☎︎ > Copy Pairing Code** puts it on the clipboard and clears it
     after 60 seconds.
-  - The iPhone keeps it in its own Keychain, on that device only.
+  - The iPhone keeps each saved Mac's pairing code and relay token in its device-only Keychain.
+    Forgetting a Mac removes its local profile. Revoke pairing on the Mac to invalidate copies.
+  - Optional reconnect keeps the managed Skydive session open for up to 15 seconds after loss
+    detection. Media pauses. A temporary key exchanged inside the call authenticates retries.
 - **Every call:**
   - Both sides derive fresh session keys from the pairing key and random values (HKDF-SHA256).
   - Each side proves it holds the key before any media flows.
@@ -52,8 +58,7 @@ it.
   - play the phone's voice into the Phone Mic device;
   - switch the Mac's input to Phone Mic during a call, and back afterwards;
   - quit Skydive when a call starts (to open it fresh) and when it ends;
-  - with Accessibility, press Skydive's documented keys: ⌃Space to open it, and ⌘D to turn voice on,
-    only while Skydive is in front.
+  - open Skydive directly and use Accessibility to choose Start Voice while it is in front.
 - **It can't, and doesn't:**
   - record the Mac's microphone;
   - move the mouse or type text;

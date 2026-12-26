@@ -30,6 +30,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>CFBundleVersion</key><string>1</string>
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>LSUIElement</key><true/>
+    <key>NSBonjourServices</key><array><string>_skydive-call._tcp</string></array>
 	<key>NSLocalNetworkUsageDescription</key><string>Accepts the call from your own paired iPhone.</string>
 </dict>
 </plist>

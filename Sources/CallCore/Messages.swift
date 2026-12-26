@@ -103,3 +103,12 @@ public struct VideoPacket: Equatable, Sendable {
         avccData = Data(p[i...])
     }
 }
+
+/// Sent over the authenticated status channel. Older phones display these verbatim.
+public enum DesktopStatus {
+    public static let locked = "Mac locked. Unlock in Sill within two minutes."
+    public static let ready = "Mac unlocked. Starting call."
+    public static let expired = "Call ended. The Mac stayed locked for two minutes."
+    public static let relocked = "Call ended because the Mac locked."
+    public static let timeout: TimeInterval = 120
+}

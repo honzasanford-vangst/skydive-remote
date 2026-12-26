@@ -24,10 +24,31 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     var onAudio: (([Int16]) -> Void)?
     var onStopped: ((Error?) -> Void)?
 
-    func start() async throws {
+    static let displayKey = "displayID"
+    static let appOnlyKey = "skydiveOnly"
+
+    func start(displayID: UInt32, appOnly: Bool, replacing: pid_t?) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first else { throw CaptureError.noDisplay }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let id = displayID == 0 ? CGMainDisplayID() : displayID
+        guard let display = content.displays.first(where: { $0.displayID == id }) else { throw CaptureError.noDisplay }
+        let filter: SCContentFilter
+        if appOnly {
+            // Never fall back to the desktop while Skydive launches.
+            var apps = content.applications
+            for attempt in 0..<52 {
+                // The launcher gives an existing instance five seconds to quit.
+                if apps.contains(where: { $0.bundleIdentifier == SkydiveKeys.skydiveBundleID
+                    && ($0.processID != replacing || attempt >= 20) }) { break }
+                try await Task.sleep(for: .milliseconds(300))
+                apps = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true).applications
+            }
+            guard let app = apps.first(where: { $0.bundleIdentifier == SkydiveKeys.skydiveBundleID }) else {
+                throw CaptureError.noSkydive
+            }
+            filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
+        } else {
+            filter = SCContentFilter(display: display, excludingWindows: [])
+        }
         let config = SCStreamConfiguration()
         let scale = min(1.0, Double(Self.maxWidth) / Double(display.width))
         config.width = Int(Double(display.width) * scale) & ~1
@@ -35,7 +56,7 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.queueDepth = 5
-        config.showsCursor = true
+        config.showsCursor = !appOnly
         config.capturesAudio = true
         config.excludesCurrentProcessAudio = true
         config.sampleRate = Int(CallAudio.sampleRate)
@@ -44,6 +65,7 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+        try Task.checkCancellation()
         self.stream = stream // before starting, so a stream that dies at once is noticed
         do {
             try await stream.startCapture()
@@ -54,12 +76,13 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stop() async {
-        try? await stream?.stopCapture()
+        let previous = stream
         stream = nil
+        try? await previous?.stopCapture()
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard sampleBuffer.isValid else { return }
+        guard stream === self.stream, sampleBuffer.isValid else { return }
         switch type {
         case .screen:
             guard Self.isCompleteFrame(sampleBuffer), let image = sampleBuffer.imageBuffer else { return }
@@ -88,7 +111,7 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 }
 
 enum CaptureError: Error {
-    case noDisplay
+    case noDisplay, noSkydive
 }
 
 /// Converts captured audio (whatever format ScreenCaptureKit delivers) to call audio:

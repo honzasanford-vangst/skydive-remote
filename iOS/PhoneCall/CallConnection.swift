@@ -24,9 +24,13 @@ final class CallConnection: @unchecked Sendable {
     private var pingTimer: DispatchSourceTimer?
 
     /// How long to wait for the Mac's answer before giving up on this route.
+    var resume = false
+    private let verifyOnly: Bool
     private let answerTimeout: TimeInterval
 
-    init(link: CallLink, pairing: PairingKey, answerTimeout: TimeInterval = HandshakeLimits.handshakeTimeout) {
+    init(link: CallLink, pairing: PairingKey, answerTimeout: TimeInterval = HandshakeLimits.handshakeTimeout,
+         verifyOnly: Bool = false) {
+        self.verifyOnly = verifyOnly
         self.link = link
         self.answerTimeout = answerTimeout
         phase = .awaitingServerHello(ClientHandshake(pairing: pairing))
@@ -40,6 +44,7 @@ final class CallConnection: @unchecked Sendable {
             switch state {
             case .ready:
                 if case .awaitingServerHello(let handshake) = self.phase {
+                    if self.resume { self.write(Remote.resumeMarker) }
                     self.write(handshake.clientHello())
                 }
             case .failed(let error): self.fail("Couldn't connect to \(self.routeName): \(error.localizedDescription)")
@@ -123,6 +128,7 @@ final class CallConnection: @unchecked Sendable {
                 }
                 return
             }
+            if case .closed = self.phase { return }
             if let error = read.error { self.fail("Connection lost: \(error.localizedDescription)"); return }
             if read.isClosed { self.fail("The Mac closed the connection"); return }
             self.receive()
@@ -133,6 +139,14 @@ final class CallConnection: @unchecked Sendable {
         switch phase {
         case .awaitingServerHello(var handshake):
             let (proof, channel) = try handshake.receive(serverHello: blob)
+            // A presence check authenticates the Mac but never sends the client
+            // proof that would promote the connection to a call on the helper.
+            if verifyOnly {
+                phase = .closed
+                link.cancel()
+                onReady?()
+                return
+            }
             write(proof)
             phase = .ready(channel)
             deframer.maxBlobSize = StreamFraming.maxBlobSize

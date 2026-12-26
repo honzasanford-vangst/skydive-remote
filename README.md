@@ -55,25 +55,56 @@ macOS asks when something needs your permission. Details, options and manual ste
 
 ## First call
 
-1. **Pair (once).** On the Mac, choose **☎︎ > Copy Pairing Code** in the menu bar. Paste it into the
-   **Call Mac** app on the iPhone; it arrives through Universal Clipboard and is cleared from the Mac after 60 s.
-2. **Enter the Mac's address** in the app: the Mac's Wi-Fi IP address (System Settings > Wi-Fi >
-   Details) and port **47900**.
-3. **Tap Call Mac.**
-   - The first call asks for **Screen & System Audio Recording**. Allow it, then choose
-     **Quit & Reopen**, then call again.
-   - The Mac's input switches to **Phone Mic** for the call and back to your usual microphone when
-     it ends.
-   - Skydive opens fresh with voice on. **If it's already open, it's quit first,** which stops what
-     it's doing and may end that conversation. To call into a session that's already running, turn
-     off **☎︎ > Open and Close Skydive with Calls**.
-4. **Talk to Skydive** as you would at the Mac, then hang up. Skydive quits with the call, so it
-   doesn't keep working or listening. A dropped connection counts as hanging up.
+1. Choose **☎︎ > Check Mac Setup…** on the Mac. **Test Setup** sends a short tone into Phone Mic.
+   The helper checks screen recording, Accessibility, Skydive, the relay and call status.
+2. Choose **Show Pairing QR Code…**. On the iPhone, open **Call Mac > Add Mac > Scan pairing QR code**,
+   scan the Mac's code and tap **Save**. Keep this code private. Closing the window hides the code,
+   and **Revoke Pairing** invalidates it.
+   - Without a camera, choose a nearby Mac and paste its code from **☎︎ > Copy Pairing Code**.
+     You can also enter a local address and port (default 47900). Prefer the Mac's `.local` name so
+     address changes don't interrupt pairing. Bonjour availability only indicates local discovery.
+   - Tap the computer name to switch Macs or add another. The gear opens settings for the selected
+     Mac, including relay setup and **Forget this Mac**.
+3. Tap **Call Mac**. Allow microphone and local network access on iPhone. On first use, allow
+   **Screen & System Audio Recording** on the Mac, choose **Quit & Reopen**, then call again.
+   - The helper switches the Mac's input to **Phone Mic** for the call and restores it afterwards.
+   - Skydive opens fresh with voice on. **If it’s already open, it’s quit first**, which can end the
+     current conversation. Turn off **☎︎ > Open and Close Skydive with Calls** to use the existing session.
+4. Tap the video for controls. Pinch to zoom, drag to pan and double-tap to fit. The microphone
+   button stops sending your voice and the meter shows input level. Controls hide after five seconds
+   unless VoiceOver is on. Use **Picture in Picture** on supported devices to watch from another app.
+   A Live Activity shows duration and status when enabled. The **Call my Mac** shortcut calls the
+   selected Mac. Try “Siri, start Call Mac”.
+5. Hang up to close a managed Skydive session. Drops end calls by default. **Reconnect dropped calls**
+   in iPhone settings applies to all Macs. With it enabled, Skydive can keep working for up to 15 seconds
+   after the helper detects a drop. Media stops during the wait. **End Session** stops retries immediately.
+   An unreachable Mac cleans up when its own timer expires. Locking the Mac ends an active session.
+
+Choose **☎︎ > Share on Next Call** to select a display or limit capture to Skydive on that display.
+Skydive-only mode shows no desktop if Skydive is unavailable. Changes take effect on the next new call.
+Video quality adapts to expensive network paths and congestion. A weak connection indicator appears when
+backlogged video forces a bitrate reduction.
 
 To choose the input yourself, turn off **☎︎ > Switch Input During Calls** and select Phone Mic in
 System Settings > Sound > Input before a call. If the Mac's input changes during a call, for example
 because you connect AirPods, the helper leaves it alone: Skydive stops hearing the phone until you
 select Phone Mic again.
+
+## Calling a locked Mac
+
+With both apps updated, a paired call waits up to two minutes
+for your desktop to unlock. The Mac holds off on screen capture, Phone Mic, and
+Skydive. If the Mac locks during an active call, the helper ends the call.
+
+Pair Sill with your Mac before you leave. Tap **Open Sill**, select your Mac,
+unlock it in Sill, then switch back to Call Mac. If Sill shows a pairing-link
+warning, dismiss it and select the saved Mac. You can also open Sill manually.
+Call Mac never sends your address, pairing key, or password to Sill.
+
+The phone reconnects automatically on return within the original time limit.
+If you unlock locally while Call Mac is in front, the same connection resumes.
+A sleeping or offline Mac must first be made reachable. A switched-out user
+session or a Mac waiting for its first login may require local access.
 
 ## Permissions
 
@@ -83,10 +114,11 @@ select Phone Mic again.
 | Keychain | Stores the pairing key; signing uses your certificate | First launch and install |
 | Screen & System Audio Recording | Shows the Mac's screen on the phone | First call |
 | Accessibility *(optional)* | Opens Skydive with voice on when you call | Only if you want that |
+| Camera (iPhone, optional) | Scan a pairing code | QR setup |
 | Microphone (iPhone) | Sends your voice to the Mac | First call |
 | Local Network (iPhone) | Connects to your Mac | First call |
 
-The helper presses only two of Skydive's documented keys: ⌃Space to open it and ⌘D to turn voice on. The
+The helper opens `~/.codex/skydive/Skydive.app` directly and checks **Session → Start Voice**. The
 phone can't press anything on the Mac. The helper never records the Mac's microphone.
 
 ## Status

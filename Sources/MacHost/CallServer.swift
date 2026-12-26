@@ -33,10 +33,19 @@ final class CallServer: @unchecked Sendable {
     private var pending: [ObjectIdentifier: Call] = [:]
     private var pendingOrder = PendingHandshakes<ObjectIdentifier>(capacity: CallServer.maxPendingHandshakes)
     private var call: Call?
+    private var recovery = CallRecovery()
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
+    private var quality = VideoQuality()
+    private var limited = false
+    private var displayID: UInt32 = 0
+    private var appOnly = false
+    private var desktopTimer: DispatchSourceTimer?
+    private var desktopGate = DesktopGate(deadline: 0)
     private var pingTimer: DispatchSourceTimer?
 
-    private let capture = ScreenCapture()
-    private let encoder = VideoEncoder()
+    private var capture: ScreenCapture?
+    private var generation = UUID()
+    private var encoder = VideoEncoder()
     private let phoneMic = PhoneMicOutput()
     private let inputSwitcher = InputSwitcher()
     /// Set while a call manages Skydive.
@@ -61,16 +70,6 @@ final class CallServer: @unchecked Sendable {
         self.port = NWEndpoint.Port(rawValue: port)!
         self.pairing = pairing
         markCallActive(false) // clears a marker left by a crash
-        encoder.onPacket = { [weak self] packet in
-            self?.queue.async { self?.call?.sendVideo(packet) }
-        }
-        capture.onVideo = { [weak self] image, time in self?.encoder.encode(image, time: time) }
-        capture.onAudio = { [weak self] samples in
-            self?.queue.async {
-                guard let self, let call = self.call else { return }
-                for packet in self.audioPacketizer.push(samples) { call.sendAudio(packet) }
-            }
-        }
         phoneMic.onConfigurationChange = { [weak self] in
             self?.queue.async {
                 guard let self else { return }
@@ -82,13 +81,7 @@ final class CallServer: @unchecked Sendable {
                 self.queue.asyncAfter(deadline: .now() + 0.25) { self.recoverPhoneMic() }
             }
         }
-        capture.onStopped = { [weak self] error in
-            self?.queue.async {
-                self?.problem("Screen capture stopped (\(error.map { SafeError.summary($0) } ?? "no error"))")
-                self?.call?.sendStatus("Call ended: the Mac's screen capture stopped.")
-                self?.endCall(reason: "screen capture stopped", notifyPhone: true)
-            }
-        }
+
     }
 
     func start() throws {
@@ -96,6 +89,7 @@ final class CallServer: @unchecked Sendable {
         // Away calls don't use this listener: they arrive over the Mac's own relay connection.
         parameters.acceptLocalOnly = true
         let listener = try NWListener(using: parameters, on: port)
+        listener.service = NWListener.Service(type: Remote.service)
         listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
         listener.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
@@ -128,6 +122,8 @@ final class CallServer: @unchecked Sendable {
             self.publishCallState()
         }
     }
+
+    var active: Bool { queue.sync { call != nil } }
 
     private func dropPending() {
         for id in pendingOrder.removeAll() { pending.removeValue(forKey: id)?.close(sendBye: false) }
@@ -191,6 +187,7 @@ final class CallServer: @unchecked Sendable {
     private func begin(_ link: CallLink) {
         dispatchPrecondition(condition: .onQueue(queue))
         let candidate = Call(link: link, pairing: pairing, queue: queue)
+        candidate.availableResumeKey = { [weak self] in self?.recovery.key }
         let id = ObjectIdentifier(candidate)
         if let evicted = pendingOrder.insert(id) {
             log("Too many unfinished handshakes: dropped the oldest")
@@ -202,15 +199,22 @@ final class CallServer: @unchecked Sendable {
             self.pendingOrder.remove(id)
             self.promote(candidate)
         }
-        candidate.onFrame = { [weak self] frame in self?.handle(frame) }
-        candidate.onCaughtUp = { [weak self] in self?.encoder.resendLastImage() }
+        candidate.onFrame = { [weak self, weak candidate] frame in
+            guard let self, let candidate, self.call === candidate else { return }
+            self.handle(frame)
+        }
+        candidate.onCaughtUp = { [weak self, weak candidate] in
+            guard let self, let candidate, self.call === candidate, self.recovery.deadline == nil else { return }
+            self.updateQuality(congested: true)
+            self.encoder.resendLastImage()
+        }
         candidate.onClosed = { [weak self, weak candidate] reason in
             guard let self, let candidate else { return }
             if self.pending.removeValue(forKey: id) != nil {
                 self.pendingOrder.remove(id)
                 self.log("Handshake ended: \(reason)")
             } else if self.call === candidate {
-                self.endCall(reason: reason, notifyPhone: false)
+                self.lostLink(reason)
             }
         }
         pending[id] = candidate
@@ -218,55 +222,153 @@ final class CallServer: @unchecked Sendable {
     }
 
     private func promote(_ verified: Call) {
+        if let key = verified.resuming {
+            let paused = recovery.deadline != nil
+            guard let old = call, desktopGate.running,
+                  recovery.resume(key, now: now, unlocked: DesktopSession.unlocked) else {
+                verified.close(sendBye: true)
+                return
+            }
+            old.close(sendBye: false)
+            if !paused { stopMedia() }
+            desktopTimer?.cancel()
+            pingTimer?.cancel()
+        } else if recovery.deadline != nil {
+            verified.sendStatus("The Mac is waiting for a reconnect.")
+            verified.close(sendBye: true)
+            return
+        }
         // The same phone calling back after losing its connection, before the old call timed out.
-        if let call, call.silence > Liveness.replaceAfter {
+        if verified.resuming == nil, let call, call.silence > Liveness.replaceAfter {
             endCall(reason: "replaced by a new call", notifyPhone: false)
         }
-        guard call == nil else {
+        guard call == nil || verified.resuming != nil else {
             log("Rejected a second verified phone while a call is active")
             verified.sendStatus("The Mac is already in a call.")
             verified.close(sendBye: true)
             return
         }
+        if verified.resuming == nil {
+            displayID = UInt32(clamping: UserDefaults.standard.integer(forKey: ScreenCapture.displayKey))
+            appOnly = UserDefaults.standard.bool(forKey: ScreenCapture.appOnlyKey)
+            quality = VideoQuality()
+            limited = false
+        }
         call = verified
+        updateQuality(congested: false)
         closingSkydive = nil
         markCallActive(true)
         publishCallState()
         log("Phone connected and verified") // address shown in the menu only, not logged
         startPings()
+        desktopGate = DesktopGate(deadline: ProcessInfo.processInfo.systemUptime + DesktopStatus.timeout)
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        desktopTimer = timer
+        timer.schedule(deadline: .now() + 0.25, repeating: 0.25)
+        timer.setEventHandler { [weak self, weak verified] in
+            guard let self, let verified, self.call === verified else { return }
+            self.checkDesktop(verified, initial: false)
+        }
+        timer.resume()
+        if verified.resuming != nil && !DesktopSession.unlocked {
+            endCall(reason: DesktopStatus.relocked, notifyPhone: true)
+            return
+        }
+        checkDesktop(verified, initial: true)
+    }
 
+    private func checkDesktop(_ verified: Call, initial: Bool) {
+        if recovery.expired(now: now) {
+            endCall(reason: "Reconnect timed out", notifyPhone: false)
+            return
+        }
+        switch desktopGate.check(unlocked: DesktopSession.unlocked, now: ProcessInfo.processInfo.systemUptime) {
+        case .wait:
+            if initial { verified.sendStatus(DesktopStatus.locked) }
+        case .start:
+            verified.sendStatus(DesktopStatus.ready)
+            startMedia(verified)
+        case .keepRunning: break
+        case .expire, .end:
+            let message = desktopGate.running ? DesktopStatus.relocked : DesktopStatus.expired
+            verified.sendStatus(message)
+            endCall(reason: message, notifyPhone: true)
+        }
+    }
+
+    private func startMedia(_ verified: Call) {
+        let priorPID = appOnly ? SkydiveKeys.runningSkydive?.processIdentifier : nil
         toneOwnsPhoneMic = false // the call keeps playback running after any tone
         do {
             try phoneMic.start()
             log("Phone Mic playback started; \(phoneMic.outputOnly?.summary ?? "input side not checked (no output unit)")")
             // Only once playback works: otherwise switching would just silence the Mac's microphone.
-            switch inputSwitcher.callStarted() {
-            case .unchanged:
-                startSkydive(for: verified)
-            case .changed:
-                log("Mac input switched to Phone Mic for the call")
-                startSkydive(for: verified)
-            case .failed(let message):
-                problem(message)
-                verified.sendStatus(message)
+            if verified.resuming == nil {
+                switch inputSwitcher.callStarted() {
+                case .unchanged:
+                    startSkydive(for: verified)
+                case .changed:
+                    log("Mac input switched to Phone Mic for the call")
+                    startSkydive(for: verified)
+                case .failed(let message):
+                    problem(message)
+                    verified.sendStatus(message)
+                }
             }
         } catch {
             let message = PhoneMicError.safeText(error)
             problem(message)
             verified.sendStatus(message)
         }
-        encoder.requestKeyframe()
-        let capture = self.capture
+        // New capture and encoder per connection. An old desktop frame must never
+        // appear in a subsequent call with a different sharing choice.
+        let token = UUID()
+        generation = token
+        let capture = ScreenCapture()
+        self.capture = capture
+        encoder = VideoEncoder()
+        updateQuality(congested: false)
+        encoder.onPacket = { [weak self] packet in
+            self?.queue.async {
+                guard let self, self.generation == token, self.desktopGate.running else { return }
+                self.call?.sendVideo(packet)
+            }
+        }
+        capture.onVideo = { [encoder] image, time in encoder.encode(image, time: time) }
+        capture.onAudio = { [weak self] samples in
+            self?.queue.async {
+                guard let self, self.generation == token, self.desktopGate.running, let call = self.call else { return }
+                for packet in self.audioPacketizer.push(samples) { call.sendAudio(packet) }
+            }
+        }
+        capture.onStopped = { [weak self] error in
+            self?.queue.async {
+                guard let self, self.generation == token else { return }
+                self.problem("Screen capture stopped (\(error.map { SafeError.summary($0) } ?? "no error"))")
+                self.call?.sendStatus("Call ended: the Mac's screen capture stopped.")
+                self.endCall(reason: "screen capture stopped", notifyPhone: true)
+            }
+        }
         let previous = captureChain
-        captureChain = Task { [weak self] in
+        let replacing = verified.resuming == nil && skydive != nil ? priorPID : nil
+        captureChain = Task { [weak self, displayID, appOnly] in
             await previous?.value
             do {
-                try await capture.start()
+                try Task.checkCancellation()
+                try await capture.start(displayID: displayID, appOnly: appOnly, replacing: replacing)
+            } catch is CancellationError {
+                return
             } catch {
-                let message = "Screen capture unavailable (\(SafeError.summary(error)))"
+                let message: String
+                switch error {
+                case CaptureError.noSkydive: message = "Skydive isn’t available. No desktop was shared."
+                case CaptureError.noDisplay: message = "Display unavailable. Choose another display on the Mac and call again."
+                default: message = "Screen capture unavailable (\(SafeError.summary(error)))"
+                }
                 self?.queue.async {
-                    self?.problem(message)
-                    self?.call?.sendStatus(message)
+                    guard let self, self.generation == token else { return }
+                    self.problem(message)
+                    self.call?.sendStatus(message)
                 }
             }
         }
@@ -284,13 +386,11 @@ final class CallServer: @unchecked Sendable {
                 guard let self, let verified, self.call === verified else { return }
                 switch report {
                 case .ready(let note):
-                    self.log("Skydive is open and listening")
+                    self.log("Skydive Session menu confirms voice is active")
                     if let note {
                         self.problem(note)
                         verified.sendStatus(note)
                     }
-                case .readyUnconfirmed:
-                    self.log("Skydive is open; voice key sent")
                 case .failed(let why):
                     self.problem(why)
                     verified.sendStatus(why)
@@ -334,7 +434,7 @@ final class CallServer: @unchecked Sendable {
         }
     }
 
-    /// The call ended just after the open shortcut was pressed, so Skydive may still appear.
+    /// The call ended just after launch was requested, so Skydive may still appear.
     private func closeLateSkydive(until deadline: DispatchTime) {
         guard call == nil, closingSkydive == nil, .now() < deadline else { return }
         if let pid = SkydiveLauncher.askToQuit() {
@@ -354,19 +454,54 @@ final class CallServer: @unchecked Sendable {
         restoreInput()
     }
 
+    private func updateQuality(congested: Bool) {
+        let rate = quality.rate(now: ProcessInfo.processInfo.systemUptime, congested: congested)
+        encoder.setRate(rate)
+        let reduced = rate == 650_000
+        if reduced != limited {
+            limited = reduced
+            call?.sendStatus(reduced ? Remote.constrained : Remote.normal)
+        }
+    }
+
+    private func lostLink(_ reason: String) {
+        guard desktopGate.running, DesktopSession.unlocked, recovery.pause(now: now) else {
+            endCall(reason: reason, notifyPhone: false)
+            return
+        }
+        call?.close(sendBye: false)
+        pingTimer?.cancel()
+        stopMedia()
+        DispatchQueue.main.async { self.onStateChange?(.connected(peer: "Waiting for reconnect")) }
+        // Keep the lock monitor and Phone Mic selection until the grace period ends.
+    }
+
     /// The single place a call ends: stops capture, audio and pings, and resets the indicator.
     private func endCall(reason: String, notifyPhone: Bool) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard let ending = call else { return }
+        desktopTimer?.cancel()
+        desktopTimer = nil
+        recovery = CallRecovery()
+        desktopGate = DesktopGate(deadline: 0)
         call = nil
         ending.close(sendBye: notifyPhone)
         pingTimer?.cancel()
         pingTimer = nil
-        logPlaybackSummary("call ended")
-        phoneMic.stop()
+        stopMedia()
         markCallActive(false)
         closeSkydiveAndRestoreInput()
-        let capture = self.capture
+        log("Call ended: \(reason)")
+        publishCallState()
+    }
+
+    private func stopMedia() {
+        logPlaybackSummary("media stopped")
+        phoneMic.stop()
+        generation = UUID()
+        guard let capture else { return }
+        self.capture = nil
+        captureChain?.cancel()
         let encoder = self.encoder
         let previous = captureChain
         captureChain = Task {
@@ -375,8 +510,6 @@ final class CallServer: @unchecked Sendable {
             encoder.stop()
         }
         audioPacketizer = AudioPacketizer()
-        log("Call ended: \(reason)")
-        publishCallState()
     }
 
     private func startPings() {
@@ -384,8 +517,9 @@ final class CallServer: @unchecked Sendable {
         timer.schedule(deadline: .now() + Liveness.pingInterval, repeating: Liveness.pingInterval)
         timer.setEventHandler { [weak self] in
             guard let self, let call = self.call else { return }
+            self.updateQuality(congested: call.congested)
             if call.isSilentTooLong {
-                self.endCall(reason: "no data from the phone for \(Int(Liveness.timeout)) s", notifyPhone: true)
+                self.lostLink("Phone stopped responding")
             } else {
                 call.send(Frame(kind: .ping))
             }
@@ -397,10 +531,23 @@ final class CallServer: @unchecked Sendable {
     private func handle(_ frame: Frame) {
         switch frame.kind {
         case .audioUp:
+            guard desktopGate.running else { return }
             if let packet = try? AudioPacket(frame: frame) { phoneMic.receive(packet) }
         case .bye:
             endCall(reason: "the phone hung up", notifyPhone: false)
         case .status:
+            let value = String(decoding: frame.payload, as: UTF8.self)
+            if value.hasPrefix(Remote.recoveryRequest), desktopGate.running,
+               let key = try? PairingKey(code: String(value.dropFirst(Remote.recoveryRequest.count))) {
+                recovery.enable(key)
+                call?.sendStatus(Remote.recoveryAccepted)
+                return
+            }
+            if value == Remote.cellular || value == Remote.wifi {
+                quality.cellular = value == Remote.cellular
+                updateQuality(congested: false)
+                return
+            }
             // Phone text is never logged: only that it arrived and its size.
             log("Phone sent a \(SafeError.receivedText(byteCount: frame.payload.count))")
         case .ping:
@@ -499,8 +646,12 @@ final class CallServer: @unchecked Sendable {
 
     /// Plays a 1.5 s tone into Phone Mic through the same node as the phone's voice. Works with or
     /// without a call; outside a call, playback stops again shortly after the tone.
-    func playTestTone() {
+    func playTestTone(result: (@Sendable (String) -> Void)? = nil) {
         queue.async {
+            if result != nil && self.call != nil {
+                result?("End the call to test Phone Mic.")
+                return
+            }
             if !self.phoneMic.isRunning {
                 do {
                     try self.phoneMic.start()
@@ -508,6 +659,7 @@ final class CallServer: @unchecked Sendable {
                     self.log("Phone Mic playback started for the test tone; \(self.phoneMic.outputOnly?.summary ?? "input side not checked (no output unit)")")
                 } catch {
                     self.problem("Test tone: \(PhoneMicError.safeText(error))")
+                    result?(PhoneMicError.safeText(error))
                     return
                 }
             }
@@ -519,7 +671,10 @@ final class CallServer: @unchecked Sendable {
             let seconds = Double(tone.count) / CallAudio.sampleRate + 0.5
             self.queue.asyncAfter(deadline: .now() + seconds) {
                 // A newer tone replaced this one; its own check will run later.
-                guard thisTone == self.toneNumber else { return }
+                guard thisTone == self.toneNumber else { result?("A newer test replaced this one."); return }
+                let snapshot = self.phoneMic.snapshot()
+                let passed = snapshot.engineRunning && snapshot.stats.renderCalls > 0 && snapshot.toneSamplesLeft == 0
+                result?(passed ? "✓ Core Audio played the test tone into Phone Mic." : "Phone Mic didn’t finish the tone. Check the audio driver.")
                 let left = self.phoneMic.snapshot().toneSamplesLeft
                 if left > 0 { self.problem("Test tone: Core Audio didn't pull all of it (\(left) samples left)") }
                 if self.toneOwnsPhoneMic && self.call == nil {
@@ -570,6 +725,9 @@ final class Call {
         case closed
     }
 
+    var availableResumeKey: (() -> PairingKey?)?
+    private(set) var resuming: PairingKey?
+    var congested: Bool { backlog.isCongested }
     var onReady: (() -> Void)?
     var onFrame: ((Frame) -> Void)?
     var onClosed: ((String) -> Void)?
@@ -681,6 +839,12 @@ final class Call {
     private func handle(_ blob: Data) throws {
         switch phase {
         case .awaitingHello(var handshake):
+            if blob == Remote.resumeMarker {
+                guard resuming == nil, let key = availableResumeKey?() else { throw HandshakeError.wrongState }
+                resuming = key
+                phase = .awaitingHello(ServerHandshake(pairing: key))
+                return
+            }
             let serverHello = try handshake.receive(clientHello: blob)
             phase = .awaitingProof(handshake)
             write(try StreamFraming.encode(serverHello))

@@ -58,7 +58,7 @@ echo "==> Building PhoneCall for team $TEAM_ID ($BUNDLE_ID)"
 xcodebuild -project iOS/PhoneCall.xcodeproj -scheme PhoneCall -configuration Release \
     -destination "id=$DEVICE" -derivedDataPath .build/ios \
     -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
-    DEVELOPMENT_TEAM="$TEAM_ID" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+    DEVELOPMENT_TEAM="$TEAM_ID" PHONE_BUNDLE_ID="$BUNDLE_ID" \
     build -quiet
 
 echo "==> Installing on the iPhone"

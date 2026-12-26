@@ -47,7 +47,7 @@ The Mac has to stay awake and unlocked while you're out.
 
 ## 3. Set up the iPhone
 
-In **Call Mac**, fill in **Away from home** with the same address and token, then call as usual. The app
+In **Call Mac**, tap the gear, fill in **Away from home** with the same address and token, and tap **Save**. The app
 tries your home address for 4 seconds before using the relay. You can leave the home address empty to
 always use the relay.
 

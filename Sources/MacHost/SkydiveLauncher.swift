@@ -1,5 +1,5 @@
 import AppKit
-import CoreGraphics
+import ApplicationServices
 import HostPolicy
 import os
 
@@ -11,15 +11,13 @@ import os
 final class SkydiveLauncher: @unchecked Sendable {
     enum Report {
         case ready(note: String?)
-        /// Opened and ⌘D pressed, but voice couldn't be confirmed.
-        case readyUnconfirmed
         case failed(String)
     }
 
     /// What this call did with Skydive.
     enum Usage {
         case untouched
-        /// The open shortcut was pressed, so Skydive may still appear.
+        /// A launch was requested, so Skydive may still appear.
         case opening
         case used
     }
@@ -62,22 +60,35 @@ final class SkydiveLauncher: @unchecked Sendable {
                 break
             case .quitSkydive:
                 SkydiveKeys.runningSkydive?.terminate()
-            case .openChatGPT:
-                if let path = SkydiveKeys.chatGPTAppPaths.first(where: { FileManager.default.fileExists(atPath: $0) }) {
-                    NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: .init())
+            case .openSkydive, .bringSkydiveForward:
+                let url = SkydiveKeys.appURL
+                guard Bundle(url: url)?.bundleIdentifier == SkydiveKeys.skydiveBundleID else {
+                    timer.invalidate()
+                    report(.failed(SkydiveStart.didNotOpen))
+                    return
                 }
-            case .pressOpenShortcut:
-                SkydiveKeys.pressOpenSkydive()
-            case .bringSkydiveForward:
-                SkydiveKeys.runningSkydive?.activate()
+                let command = Process()
+                command.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                command.arguments = [url.path]
+                command.terminationHandler = { process in
+                    if process.terminationStatus != 0 {
+                        AppDelegate.logger.error("Skydive open exited with status \(process.terminationStatus)")
+                    }
+                }
+                do {
+                    try command.run()
+                    AppDelegate.logger.notice("Requested direct launch of ~/.codex/skydive/Skydive.app")
+                } catch {
+                    timer.invalidate()
+                    report(.failed(SkydiveStart.didNotOpen))
+                }
             case .pressVoice:
-                SkydiveKeys.pressVoice()
+                if let app = SkydiveKeys.runningSkydive, app.isActive {
+                    _ = SkydiveKeys.voiceActive(app, startIfOff: true)
+                }
             case .finished(let note):
                 timer.invalidate()
                 report(.ready(note: note))
-            case .finishedUnconfirmed:
-                timer.invalidate()
-                report(.readyUnconfirmed)
             case .gaveUp(let why):
                 timer.invalidate()
                 report(.failed(why))
@@ -93,9 +104,9 @@ final class SkydiveLauncher: @unchecked Sendable {
         state.withLock {
             guard !$0.hasEnded else { return false }
             switch action {
-            case .pressOpenShortcut: $0.usage = .opening
-            case .quitSkydive, .bringSkydiveForward, .pressVoice, .finished, .finishedUnconfirmed: $0.usage = .used
-            case .wait, .openChatGPT, .gaveUp: break
+            case .openSkydive: $0.usage = .opening
+            case .quitSkydive, .bringSkydiveForward, .pressVoice, .finished: $0.usage = .used
+            case .wait, .gaveUp: break
             }
             return true
         }
@@ -104,12 +115,11 @@ final class SkydiveLauncher: @unchecked Sendable {
     private static func situation() -> SkydiveStart.Situation {
         let skydive = SkydiveKeys.runningSkydive
         return SkydiveStart.Situation(
-            hasPermission: CGPreflightPostEventAccess(),
-            chatGPTRunning: SkydiveKeys.runningChatGPT != nil,
+            hasPermission: AXIsProcessTrusted(),
             skydivePid: skydive?.processIdentifier,
             skydiveInFront: skydive != nil
                 && NSWorkspace.shared.frontmostApplication?.processIdentifier == skydive?.processIdentifier,
-            skydiveListening: AudioDevices.isUsingInput(bundlePrefix: SkydiveKeys.skydiveBundleID)
+            skydiveListening: skydive.flatMap { SkydiveKeys.voiceActive($0) }
         )
     }
 

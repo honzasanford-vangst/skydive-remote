@@ -5,6 +5,7 @@ import os
 /// Two-way call audio on the iPhone. Uses the system's voice processing (echo cancellation),
 /// as a phone call does, so the Mac's audio playing from the speaker isn't sent back to the Mac.
 final class CallAudioIO: @unchecked Sendable {
+    let muted = OSAllocatedUnfairLock(initialState: false)
     var onMicPacket: ((AudioPacket) -> Void)?
     /// Called if the system interrupts call audio (e.g. a phone call); the call then ends.
     var onInterrupted: (() -> Void)?
@@ -145,6 +146,10 @@ final class CallAudioIO: @unchecked Sendable {
     }
 
     private func sendMic(_ buffer: AVAudioPCMBuffer, _ converter: AVAudioConverter) {
+        if muted.withLock({ $0 }) {
+            packetizer = AudioPacketizer()
+            return
+        }
         let ratio = callFormat.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
         guard let output = AVAudioPCMBuffer(pcmFormat: callFormat, frameCapacity: capacity) else { return }

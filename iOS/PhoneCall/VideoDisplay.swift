@@ -73,3 +73,57 @@ final class AVSampleBufferDisplayLayerBox {
         return sample
     }
 }
+
+import SwiftUI
+
+struct VideoView: UIViewRepresentable {
+    let layer: AVSampleBufferDisplayLayerBox
+    let tap: () -> Void
+
+    func makeUIView(context: Context) -> ZoomView { ZoomView(layer.layer, tap: tap) }
+    func updateUIView(_ view: ZoomView, context: Context) { view.tap = tap }
+
+    final class ZoomView: UIScrollView, UIScrollViewDelegate {
+        let canvas = UIView()
+        let video: CALayer
+        var tap: () -> Void
+        private var previous = CGSize.zero
+
+        init(_ video: CALayer, tap: @escaping () -> Void) {
+            self.video = video
+            self.tap = tap
+            super.init(frame: .zero)
+            contentInsetAdjustmentBehavior = .never
+            maximumZoomScale = 6
+            delegate = self
+            addSubview(canvas)
+            canvas.layer.addSublayer(video)
+            let single = UITapGestureRecognizer(target: self, action: #selector(toggle))
+            let double = UITapGestureRecognizer(target: self, action: #selector(reset))
+            double.numberOfTapsRequired = 2
+            single.require(toFail: double)
+            addGestureRecognizer(single)
+            addGestureRecognizer(double)
+            isAccessibilityElement = true
+            accessibilityLabel = "Mac screen"
+            accessibilityHint = "Shows or hides the controls"
+            accessibilityTraits = .button
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+        override func accessibilityActivate() -> Bool { tap(); return true }
+        @objc func toggle() { tap() }
+        @objc func reset() { setZoomScale(1, animated: true) }
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { canvas }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard previous != bounds.size else { return }
+            previous = bounds.size
+            zoomScale = 1
+            canvas.frame = CGRect(origin: .zero, size: bounds.size)
+            contentSize = bounds.size
+            video.frame = canvas.bounds
+        }
+    }
+}
