@@ -349,20 +349,6 @@ enum AudioDevices {
             && transport == kAudioDeviceTransportTypeBuiltIn
     }
 
-    /// Whether an app whose bundle identifier starts with `bundlePrefix` is using any audio input.
-    /// Says nothing about what it hears, and needs no permission.
-    static func isUsingInput(bundlePrefix: String) -> Bool {
-        objects(kAudioHardwarePropertyProcessObjectList).contains { id in
-            guard string(id, kAudioProcessPropertyBundleID)?.hasPrefix(bundlePrefix) == true else { return false }
-            var address = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyIsRunningInput,
-                                                     mScope: kAudioObjectPropertyScopeGlobal,
-                                                     mElement: kAudioObjectPropertyElementMain)
-            var running: UInt32 = 0
-            var size = UInt32(MemoryLayout<UInt32>.size)
-            return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &running) == noErr && running != 0
-        }
-    }
-
     private static func deviceName(_ id: AudioDeviceID) -> String? { string(id, kAudioObjectPropertyName) }
 
     private static func string(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> String? {

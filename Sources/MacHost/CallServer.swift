@@ -284,13 +284,11 @@ final class CallServer: @unchecked Sendable {
                 guard let self, let verified, self.call === verified else { return }
                 switch report {
                 case .ready(let note):
-                    self.log("Skydive is open and listening")
+                    self.log("Skydive Session menu confirms voice is active")
                     if let note {
                         self.problem(note)
                         verified.sendStatus(note)
                     }
-                case .readyUnconfirmed:
-                    self.log("Skydive is open; voice key sent")
                 case .failed(let why):
                     self.problem(why)
                     verified.sendStatus(why)

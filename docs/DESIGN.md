@@ -29,8 +29,8 @@ fed by your phone, and shows your phone the Mac's screen.
    before that.
 2. The helper starts playing the phone's voice into Phone Mic, then makes Phone Mic the Mac's input.
    It saves the previous input first, so a crash can't lose it.
-3. The helper opens Skydive with ⌃Space and turns voice on with ⌘D. Skydive starts after the input
-   switch, so it never opens on the Mac's own microphone.
+3. The helper opens Skydive and requests voice only after the input switch, so Skydive
+   starts with Phone Mic selected.
 4. The screen and all of the Mac's sound are streamed to the phone. If the connection can't keep up,
    sound and video are dropped until it can, so the call stays close to live.
 5. When the call ends, the helper asks Skydive to quit and restores the input once it has closed, so
@@ -52,10 +52,9 @@ See [SECURITY.md](../SECURITY.md) for the details.
 
 ## Known limits
 
-- **Skydive's keys and app are outside this project's control.** The helper uses Skydive's documented
-  shortcuts and finds it by its app identifier. An update to ChatGPT could change either.
-- **Voice can't always be confirmed.** Skydive records through the same macOS service the helper uses
-  to capture the screen, so during a call the helper usually can't tell whether voice is on.
+- **Skydive's controls can change.** The helper looks for Start Voice and Stop Voice in
+  Skydive's Session menu. Other languages or label changes may require manual startup.
+- **Stop Voice confirms the session state.** It cannot tell whether Skydive hears the phone.
 - **There's a gap of about a second at the start of a call.** Changing the Mac's input makes macOS stop
   audio playback, and the helper restarts it.
 - **The Mac must be awake and unlocked.**

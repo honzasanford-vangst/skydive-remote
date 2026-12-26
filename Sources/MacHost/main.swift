@@ -269,6 +269,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
+// Read-only diagnostic for checking menu availability without starting a call.
+if CommandLine.arguments.contains("--check-voice-menu") {
+    let active = SkydiveKeys.runningSkydive.flatMap { SkydiveKeys.voiceActive($0) }
+    let status = active.map { $0 ? "Stop Voice" : "Start Voice" } ?? "unavailable"
+    AppDelegate.logger.notice("Skydive menu diagnostic: \(status, privacy: .public)")
+    exit(active == nil ? 1 : 0)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

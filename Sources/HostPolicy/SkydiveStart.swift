@@ -1,17 +1,16 @@
 /// Decides each step of opening Skydive fresh, with voice on, when a call starts. Pure: the
 /// caller reports the situation every so often and carries out the one action returned. Stop calling
-/// after `.finished`, `.finishedUnconfirmed` or `.gaveUp`.
+/// after `.finished` or `.gaveUp`.
 public struct SkydiveStart: Sendable {
     public struct Situation: Equatable, Sendable {
         public var hasPermission: Bool
         public var chatGPTRunning: Bool
         public var skydivePid: Int32?
         public var skydiveInFront: Bool
-        /// True only if Skydive is known to be using a microphone, so voice is on. It normally records
-        /// through a macOS service that the helper's own screen capture also uses, so false means unknown.
-        public var skydiveListening: Bool
+        /// True for Stop Voice, false for an enabled Start Voice, nil when unknown.
+        public var skydiveListening: Bool?
 
-        public init(hasPermission: Bool, chatGPTRunning: Bool, skydivePid: Int32?, skydiveInFront: Bool, skydiveListening: Bool) {
+        public init(hasPermission: Bool, chatGPTRunning: Bool, skydivePid: Int32?, skydiveInFront: Bool, skydiveListening: Bool?) {
             self.hasPermission = hasPermission
             self.chatGPTRunning = chatGPTRunning
             self.skydivePid = skydivePid
@@ -28,15 +27,14 @@ public struct SkydiveStart: Sendable {
         /// ⌃Space. Only returned while Skydive is closed: when it's open, this would minimise it.
         case pressOpenShortcut
         case bringSkydiveForward
-        /// ⌘D. Returned at most once, and only while Skydive is in front.
+        /// Start Voice. Returned at most once, and only while Skydive is in front.
         case pressVoice
         case finished(note: String?)
-        /// ⌘D was pressed, but whether voice is on can't be told. This is the normal result: worth
-        /// logging, not a warning.
-        case finishedUnconfirmed
         case gaveUp(String)
     }
 
+    public static let unavailable = "Skydive’s Session menu didn’t offer Start Voice."
+    public static let unconfirmed = "Skydive didn’t confirm voice started. Check Session → Start Voice."
     public static let noPermission =
         "Skydive wasn't started: allow Phone Call Helper under Accessibility in the Mac's Privacy & Security settings."
     public static let stayedOpen = "Skydive didn't quit, so the call uses the one that was already open."
@@ -100,10 +98,13 @@ public struct SkydiveStart: Sendable {
             return .wait
 
         case .voice(let since, let broughtForward):
-            if s.skydiveListening { return .finished(note: note) }
-            // Voice may come on by itself; pressing ⌘D too early would turn it off again.
+            if s.skydiveListening == true { return .finished(note: note) }
+            // Give automatic voice startup time to finish.
             guard now >= since + 2.5 else { return .wait }
             if s.skydiveInFront {
+                guard s.skydiveListening == false else {
+                    return now >= since + 10 ? .gaveUp(Self.unavailable) : .wait
+                }
                 phase = .checkingVoice(since: now)
                 return .pressVoice
             }
@@ -114,9 +115,8 @@ public struct SkydiveStart: Sendable {
             return now >= since + 8 ? .gaveUp(Self.notInFront) : .wait
 
         case .checkingVoice(let since):
-            if s.skydiveListening { return .finished(note: note) }
-            guard now >= since + 1 else { return .wait }
-            return note.map { .finished(note: $0) } ?? .finishedUnconfirmed
+            if s.skydiveListening == true { return .finished(note: note) }
+            return now >= since + 8 ? .gaveUp(Self.unconfirmed) : .wait
         }
     }
 
@@ -131,6 +131,6 @@ public struct SkydiveStart: Sendable {
 
     private mutating func startVoice(_ s: Situation, _ now: Double) -> Action {
         phase = .voice(since: now, broughtForward: false)
-        return s.skydiveListening ? .finished(note: note) : .wait
+        return s.skydiveListening == true ? .finished(note: note) : .wait
     }
 }

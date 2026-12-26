@@ -16,7 +16,7 @@ import Testing
             let action = start.next(situation, now: now)
             if action != .wait { actions.append(action) }
             switch action {
-            case .finished, .finishedUnconfirmed, .gaveUp: return actions
+            case .finished, .gaveUp: return actions
             default: break
             }
         }
@@ -52,12 +52,19 @@ import Testing
         #expect(start.next(open(listening: true), now: 5.25) == .finished(note: nil))
     }
 
-    /// The normal case in a call: press once and finish quietly.
-    @Test func unknownVoicePressesOnceAndFinishes() {
+    @Test func unavailableMenuNeverTriggersAToggle() {
         var start = SkydiveStart()
         _ = run(&start, closed, from: 0, to: 2)
-        #expect(run(&start, open(), from: 2.25, to: 10)
-                == [.pressVoice, .finishedUnconfirmed])
+        var pending = open()
+        pending.skydiveListening = nil
+        #expect(run(&start, pending, from: 2.25, to: 13) == [.gaveUp(SkydiveStart.unavailable)])
+    }
+
+    @Test func unconfirmedStartReportsFailureWithoutTogglingAgain() {
+        var start = SkydiveStart()
+        _ = run(&start, closed, from: 0, to: 2)
+        #expect(run(&start, open(), from: 2.25, to: 13)
+                == [.pressVoice, .gaveUp(SkydiveStart.unconfirmed)])
     }
 
     @Test func openSkydiveIsQuitAndReopened() {

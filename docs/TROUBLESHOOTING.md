@@ -57,6 +57,11 @@ To confirm the cause, this read-only check shows macOS's decisions:
 - **Skydive is open but doesn't respond:** hang up and call again, which opens it fresh.
 - **You'd rather manage Skydive yourself:** turn off **☎︎ > Open and Close Skydive with Calls**.
 
+The helper looks for **Session > Start Voice** or **Stop Voice**. If the labels differ, for example
+in another language, start voice manually. To check which action the helper sees without starting
+a call, open Skydive, then run `open -n "$HOME/Applications/Phone Call Helper.app" --args --check-voice-menu`.
+Look for “Skydive menu diagnostic” in Console.
+
 ## Repeated Keychain prompts
 
 - **What they are:** macOS asks before the helper reads its pairing key, and before `codesign`
