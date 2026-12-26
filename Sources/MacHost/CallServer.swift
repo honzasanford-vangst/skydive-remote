@@ -334,7 +334,7 @@ final class CallServer: @unchecked Sendable {
         }
     }
 
-    /// The call ended just after the open shortcut was pressed, so Skydive may still appear.
+    /// The call ended just after a launch was requested, so Skydive may still appear.
     private func closeLateSkydive(until deadline: DispatchTime) {
         guard call == nil, closingSkydive == nil, .now() < deadline else { return }
         if let pid = SkydiveLauncher.askToQuit() {

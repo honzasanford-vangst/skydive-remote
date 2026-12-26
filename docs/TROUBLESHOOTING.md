@@ -52,8 +52,9 @@ To confirm the cause, this read-only check shows macOS's decisions:
 
 - **"Skydive wasn't started: allow Phone Call Helper…":** turn on the helper in System Settings > Privacy &
   Security > Accessibility. If it's already on, remove it with **−** and add it again.
-- **"Skydive didn't open":** the helper uses Skydive's default shortcut, ⌃Space. Check it in ChatGPT's
-  keyboard shortcut settings.
+- **"Skydive didn't open":** the helper opens `~/.codex/skydive/Skydive.app` directly when available.
+  Open Skydive from ChatGPT once to check the installation. On Macs without that app bundle,
+  check that ChatGPT’s shortcut for Skydive is ⌃Space.
 - **Skydive is open but doesn't respond:** hang up and call again, which opens it fresh.
 - **You'd rather manage Skydive yourself:** turn off **☎︎ > Open and Close Skydive with Calls**.
 

@@ -24,6 +24,7 @@ public struct SkydiveStart: Sendable {
         case wait
         /// Ask it to quit normally; never force it.
         case quitSkydive
+        case openDirectly
         case openChatGPT
         /// ⌃Space. Only returned while Skydive is closed: when it's open, this would minimise it.
         case pressOpenShortcut
@@ -47,6 +48,7 @@ public struct SkydiveStart: Sendable {
     private enum Phase {
         case begin
         case quitting(pid: Int32, until: Double)
+        case reopen(at: Double)
         case waitingForChatGPT(until: Double)
         /// Gives macOS and ChatGPT a moment before the shortcut. `cold`: ChatGPT was just opened.
         case settling(until: Double, cold: Bool)
@@ -58,7 +60,11 @@ public struct SkydiveStart: Sendable {
     private var phase = Phase.begin
     private var note: String?
 
-    public init() {}
+    private let directLaunch: Bool
+
+    public init(directLaunch: Bool = false) {
+        self.directLaunch = directLaunch
+    }
 
     public mutating func next(_ s: Situation, now: Double) -> Action {
         switch phase {
@@ -76,6 +82,12 @@ public struct SkydiveStart: Sendable {
             }
             return startVoice(s, now)
 
+        case .reopen(let at):
+            // A second open brings the floating panel forward without toggling it away.
+            guard now >= at else { return .wait }
+            phase = .opening(until: now + 10, retryAt: nil)
+            return .openDirectly
+
         case .waitingForChatGPT(let until):
             if s.skydivePid != nil { return startVoice(s, now) }
             if s.chatGPTRunning {
@@ -92,7 +104,9 @@ public struct SkydiveStart: Sendable {
 
         case .opening(let until, let retryAt):
             if s.skydivePid != nil { return startVoice(s, now) }
-            if now >= until { return .gaveUp(Self.didNotOpen) }
+            if now >= until {
+                return .gaveUp(directLaunch ? "Skydive didn't open. Try opening it from ChatGPT." : Self.didNotOpen)
+            }
             if let retryAt, now >= retryAt {
                 phase = .opening(until: until, retryAt: nil)
                 return .pressOpenShortcut
@@ -121,6 +135,10 @@ public struct SkydiveStart: Sendable {
     }
 
     private mutating func prepareToOpen(_ s: Situation, _ now: Double) -> Action {
+        if directLaunch {
+            phase = .reopen(at: now + 2)
+            return .openDirectly
+        }
         if s.chatGPTRunning {
             phase = .settling(until: now + 1, cold: false)
             return .wait

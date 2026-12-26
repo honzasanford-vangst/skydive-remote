@@ -19,7 +19,7 @@ final class SkydiveLauncher: @unchecked Sendable {
     /// What this call did with Skydive.
     enum Usage {
         case untouched
-        /// The open shortcut was pressed, so Skydive may still appear.
+        /// A launch was requested, so Skydive may still appear.
         case opening
         case used
     }
@@ -53,7 +53,10 @@ final class SkydiveLauncher: @unchecked Sendable {
     }
 
     private func run(_ report: @escaping (Report) -> Void) {
-        var steps = SkydiveStart()
+        let url = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".codex/skydive/Skydive.app")
+        let direct = Bundle(url: url)?.bundleIdentifier == SkydiveKeys.skydiveBundleID
+        var steps = SkydiveStart(directLaunch: direct)
         let timer = Timer(timeInterval: 0.25, repeats: true) { timer in
             let action = steps.next(Self.situation(), now: ProcessInfo.processInfo.systemUptime)
             guard self.mayPerform(action) else { return timer.invalidate() }
@@ -62,6 +65,8 @@ final class SkydiveLauncher: @unchecked Sendable {
                 break
             case .quitSkydive:
                 SkydiveKeys.runningSkydive?.terminate()
+            case .openDirectly:
+                Self.openSkydive(at: url)
             case .openChatGPT:
                 if let path = SkydiveKeys.chatGPTAppPaths.first(where: { FileManager.default.fileExists(atPath: $0) }) {
                     NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: .init())
@@ -69,7 +74,8 @@ final class SkydiveLauncher: @unchecked Sendable {
             case .pressOpenShortcut:
                 SkydiveKeys.pressOpenSkydive()
             case .bringSkydiveForward:
-                SkydiveKeys.runningSkydive?.activate()
+                if direct { Self.openSkydive(at: url) }
+                else { SkydiveKeys.runningSkydive?.activate() }
             case .pressVoice:
                 SkydiveKeys.pressVoice()
             case .finished(let note):
@@ -87,12 +93,25 @@ final class SkydiveLauncher: @unchecked Sendable {
         RunLoop.main.add(timer, forMode: .common)
     }
 
+    private static func openSkydive(at url: URL) {
+        guard Bundle(url: url)?.bundleIdentifier == SkydiveKeys.skydiveBundleID else { return }
+        let command = Process()
+        command.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        command.arguments = [url.path]
+        do {
+            try command.run()
+        } catch {
+            AppDelegate.logger.error("Could not request a direct Skydive launch")
+        }
+    }
+
     /// False once the call has ended. Records the usage before the action happens, so end() can't
     /// miss it.
     private func mayPerform(_ action: SkydiveStart.Action) -> Bool {
         state.withLock {
             guard !$0.hasEnded else { return false }
             switch action {
+            case .openDirectly: $0.usage = .opening
             case .pressOpenShortcut: $0.usage = .opening
             case .quitSkydive, .bringSkydiveForward, .pressVoice, .finished, .finishedUnconfirmed: $0.usage = .used
             case .wait, .openChatGPT, .gaveUp: break

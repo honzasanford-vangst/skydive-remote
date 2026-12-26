@@ -29,8 +29,8 @@ fed by your phone, and shows your phone the Mac's screen.
    before that.
 2. The helper starts playing the phone's voice into Phone Mic, then makes Phone Mic the Mac's input.
    It saves the previous input first, so a crash can't lose it.
-3. The helper opens Skydive with ⌃Space and turns voice on with ⌘D. Skydive starts after the input
-   switch, so it never opens on the Mac's own microphone.
+3. The helper opens Skydive and requests voice only after the input switch, so Skydive
+   starts with Phone Mic selected.
 4. The screen and all of the Mac's sound are streamed to the phone. If the connection can't keep up,
    sound and video are dropped until it can, so the call stays close to live.
 5. When the call ends, the helper asks Skydive to quit and restores the input once it has closed, so

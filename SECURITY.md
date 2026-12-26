@@ -52,7 +52,7 @@ it.
   - play the phone's voice into the Phone Mic device;
   - switch the Mac's input to Phone Mic during a call, and back afterwards;
   - quit Skydive when a call starts (to open it fresh) and when it ends;
-  - with Accessibility, press Skydive's documented keys: ⌃Space to open it, and ⌘D to turn voice on,
+  - use ⌃Space when needed to open Skydive and use Accessibility to start voice
     only while Skydive is in front.
 - **It can't, and doesn't:**
   - record the Mac's microphone;

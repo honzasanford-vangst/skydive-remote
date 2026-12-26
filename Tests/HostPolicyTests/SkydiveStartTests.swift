@@ -80,6 +80,24 @@ import Testing
         #expect(!run(&start, open(pid: 2), from: 0.25, to: 8).contains(.pressOpenShortcut))
     }
 
+    @Test func directLaunchReopensEvenIfChatGPTIsClosed() {
+        var start = SkydiveStart(directLaunch: true)
+        var nothing = closed
+        nothing.chatGPTRunning = false
+        #expect(start.next(nothing, now: 0) == .openDirectly)
+        #expect(start.next(open(front: false), now: 1.75) == .wait)
+        #expect(start.next(open(front: false), now: 2) == .openDirectly)
+        #expect(start.next(open(listening: true), now: 2.25) == .finished(note: nil))
+    }
+
+    @Test func directLaunchStopsAfterTwoAttempts() {
+        var start = SkydiveStart(directLaunch: true)
+        let actions = run(&start, closed, from: 0, to: 12)
+        #expect(actions.count == 3)
+        #expect(actions.prefix(2) == [.openDirectly, .openDirectly])
+        guard case .gaveUp = actions.last else { Issue.record("Expected a launch timeout"); return }
+    }
+
     @Test func shortcutThatOpensNothingGivesUp() {
         var start = SkydiveStart()
         #expect(run(&start, closed, from: 0, to: 12) == [.pressOpenShortcut, .gaveUp(SkydiveStart.didNotOpen)])

@@ -86,7 +86,7 @@ select Phone Mic again.
 | Microphone (iPhone) | Sends your voice to the Mac | First call |
 | Local Network (iPhone) | Connects to your Mac | First call |
 
-The helper presses only two of Skydive's documented keys: ⌃Space to open it and ⌘D to turn voice on. The
+The helper can open Skydive and start voice during a call. The
 phone can't press anything on the Mac. The helper never records the Mac's microphone.
 
 ## Status
