@@ -1,4 +1,5 @@
 import CallCore
+import CoreGraphics
 import Foundation
 import HostPolicy
 import Network
@@ -225,6 +226,16 @@ final class CallServer: @unchecked Sendable {
         guard call == nil else {
             log("Rejected a second verified phone while a call is active")
             verified.sendStatus("The Mac is already in a call.")
+            verified.close(sendBye: true)
+            return
+        }
+        // Only tell a paired phone about the desktop, before starting any media.
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        if let reason = DesktopSession.callRefusal(
+            onConsole: session?[kCGSessionOnConsoleKey as String],
+            locked: session?["CGSSessionScreenIsLocked"]
+        ) {
+            verified.sendStatus(reason)
             verified.close(sendBye: true)
             return
         }
